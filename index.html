@@ -1,0 +1,436 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>학생 상담 관리 (Final)</title>
+    <style>
+        body { font-family: 'Malgun Gothic', sans-serif; background-color: #f4f4f9; color: #333; margin: 0; padding: 20px; }
+        #splash-screen { display: flex; flex-direction: column; justify-content: center; align-items: center; height: 90vh; text-align: center; }
+        #splash-screen h1 { font-size: 4.5em; color: #4a4a4a; }
+        #app-container { max-width: 1000px; margin: auto; display: none; }
+        .tabs { display: flex; border-bottom: 2px solid #ccc; margin-bottom: 20px; }
+        .tab-button { padding: 10px 20px; cursor: pointer; background-color: #e9e9e9; border: 1px solid #ccc; border-bottom: none; border-radius: 5px 5px 0 0; margin: 0 5px -1px 0; color: #000; }
+        .tab-button.active { background-color: #fff; border-bottom: 2px solid #fff; }
+        .tab-content { display: none; }
+        .tab-content.active { display: block; }
+        .card { background-color: #fff; border-radius: 8px; box-shadow: 0 2px 4px rgba(0,0,0,0.1); margin-bottom: 20px; padding: 20px; }
+        h1, h2, h3 { text-align: center; color: #4a4a4a; }
+        .two-column-layout { display: flex; flex-direction: row; gap: 20px; }
+        .two-column-layout > .card { flex: 1; }
+        .student-list-item { padding: 15px; border: 1px solid #ddd; border-radius: 5px; margin-bottom: 10px; background-color: #fafafa; cursor: pointer; transition: background-color 0.3s; }
+        .student-list-item:hover { background-color: #e9e9e9; }
+        .student-name { font-weight: bold; font-size: 1.2em; color: #0056b3; }
+        input, textarea, button { width: 100%; padding: 10px; margin: 8px 0; border: 1px solid #ccc; border-radius: 4px; box-sizing: border-box; font-size: 1em; }
+        button { background-color: #007bff; color: white; cursor: pointer; border: none; transition: background-color 0.3s; }
+        button:hover { background-color: #0056b3; }
+        .delete-btn { background-color: #dc3545; }
+        .delete-btn:hover { background-color: #c82333; }
+        .hidden { display: none; }
+        .result-item { border-bottom: 1px solid #eee; padding: 15px 0; }
+        .result-item img { max-width: 100%; border-radius: 5px; margin-top: 10px; }
+        .result-item p { white-space: pre-wrap; }
+    </style>
+</head>
+<body>
+
+<div id="splash-screen">
+    <svg width="150" height="150" viewBox="0 0 100 100" xmlns="http://www.w3.org/2000/svg">
+        <style>.person { fill: #aab; } .speech-bubble { fill: #fff; stroke: #aab; stroke-width: 2; }</style>
+        <circle class="person" cx="35" cy="40" r="10"/><path class="person" d="M 25 50 C 25 65, 45 65, 45 50 Z"/>
+        <circle class="person" cx="65" cy="50" r="8"/><path class="person" d="M 57 58 C 57 70, 73 70, 73 58 Z"/>
+        <path class="speech-bubble" d="M 45 30 C 20 30, 20 10, 45 10 C 70 10, 70 30, 45 30 Z M 40 30 L 35 40 L 50 30 Z"/>
+    </svg>
+    <h1>학생 상담 관리</h1>
+    <button id="start-btn" style="width: auto; padding: 15px 30px; font-size: 1.2em;">시작하기</button>
+</div>
+
+<div id="app-container">
+    <div class="tabs">
+        <button class="tab-button" onclick="openTab(event, 'student-manager')">학생 명단 관리</button>
+        <button class="tab-button" onclick="openTab(event, 'counseling-log')">상담일지</button>
+        <button class="tab-button" onclick="openTab(event, 'counseling-result')">상담결과 및 교육</button>
+    </div>
+    <div id="student-manager" class="tab-content"></div>
+    <div id="counseling-log" class="tab-content"></div>
+    <div id="counseling-result" class="tab-content"></div>
+</div>
+
+<script>
+// --- DB SETUP ---
+const DB_NAME = 'StudentCounselingDB_Final';
+const DB_VERSION = 1;
+const STORE_STUDENTS = 'students';
+const STORE_RECORDS = 'recordings';
+const STORE_RESULTS = 'results';
+let db;
+
+function initDB() {
+    return new Promise((resolve, reject) => {
+        const request = indexedDB.open(DB_NAME, DB_VERSION);
+        request.onupgradeneeded = e => {
+            db = e.target.result;
+            if (!db.objectStoreNames.contains(STORE_STUDENTS)) db.createObjectStore(STORE_STUDENTS, { keyPath: 'id', autoIncrement: true });
+            if (!db.objectStoreNames.contains(STORE_RECORDS)) {
+                const rs = db.createObjectStore(STORE_RECORDS, { keyPath: 'id', autoIncrement: true });
+                rs.createIndex('studentId', 'studentId', { unique: false });
+            }
+            if (!db.objectStoreNames.contains(STORE_RESULTS)) {
+                const rs = db.createObjectStore(STORE_RESULTS, { keyPath: 'id', autoIncrement: true });
+                rs.createIndex('studentId', 'studentId', { unique: false });
+            }
+        };
+        request.onsuccess = e => { db = e.target.result; resolve(); };
+        request.onerror = e => reject(e.target.error);
+    });
+}
+
+// --- DATA ACCESS LAYER ---
+const crud = (storeName) => {
+    const withStore = (type, callback) => {
+        return new Promise((resolve, reject) => {
+            const tx = db.transaction(storeName, type);
+            const request = callback(tx.objectStore(storeName));
+            tx.oncomplete = () => resolve(request.result);
+            tx.onerror = event => reject(event.target.error);
+        });
+    };
+    return {
+        add: (item) => withStore('readwrite', store => store.add(item)),
+        update: (item) => withStore('readwrite', store => store.put(item)),
+        delete: (id) => withStore('readwrite', store => store.delete(id)),
+        get: (id) => withStore('readonly', store => store.get(id)),
+        getAll: () => withStore('readonly', store => store.getAll()),
+        getByIndex: (indexName, value) => withStore('readonly', store => store.index(indexName).getAll(value)),
+    };
+};
+
+const studentStore = crud(STORE_STUDENTS);
+const recordStore = crud(STORE_RECORDS);
+const resultStore = crud(STORE_RESULTS);
+
+// --- GLOBAL STATE ---
+let currentStudentId = null;
+
+// --- UI CONTROL ---
+function openTab(evt, tabName) {
+    document.querySelectorAll('.tab-content').forEach(tc => tc.style.display = "none");
+    document.querySelectorAll('.tab-button').forEach(tb => tb.classList.remove('active'));
+    document.getElementById(tabName).style.display = "block";
+    evt.currentTarget.classList.add('active');
+}
+
+// --- RENDERING ---
+async function renderAllStudentLists() {
+    const students = (await studentStore.getAll()).sort((a, b) => a.class - b.class || a.number - b.number);
+    const listConfigs = {
+        'student-list-manager': selectStudentForManager,
+        'student-list-counseling': selectStudentForCounseling,
+        'student-list-result': selectStudentForResult,
+    };
+    for (const listId in listConfigs) {
+        const div = document.getElementById(listId);
+        if (!div) continue;
+        div.innerHTML = '';
+        students.forEach(s => {
+            const item = document.createElement('div');
+            item.className = 'student-list-item';
+            item.innerHTML = `<p class="student-name">${s.name}</p><p>${s.class}반 ${s.number}번</p>`;
+            item.addEventListener('click', () => listConfigs[listId](s.id));
+            div.appendChild(item);
+        });
+    }
+}
+
+// --- STUDENT MANAGER TAB ---
+function setupStudentManagerTab() {
+    document.getElementById('student-manager').innerHTML = `
+        <div class="two-column-layout">
+            <div class="card"><h2>학생 목록</h2><div id="student-list-manager"></div></div>
+            <div class="card">
+                <h2 id="student-form-title">학생 정보 등록</h2>
+                <form id="student-form">
+                    <label>학년</label><input type="number" name="grade" placeholder="예: 5">
+                    <label>반</label><input type="number" name="class" placeholder="예: 3" required>
+                    <label>번호</label><input type="number" name="number" placeholder="예: 1" required>
+                    <label>이름</label><input type="text" name="name" placeholder="예: 홍길동" required>
+                    <label>MBTI</label><input type="text" name="mbti" placeholder="예: INFP">
+                    <label>성격</label><textarea name="personality" placeholder="학생의 성격에 대해 입력하세요"></textarea>
+                    <button type="submit">저장</button>
+                    <button type="button" id="delete-student-btn" class="delete-btn hidden">삭제</button>
+                    <button type="button" id="clear-form-btn" class="hidden" style="background-color: #6c757d;">새로 등록하기</button>
+                </form>
+            </div>
+        </div>`;
+    document.getElementById('student-form').addEventListener('submit', onStudentFormSubmit);
+    document.getElementById('delete-student-btn').addEventListener('click', onDeleteStudent);
+    document.getElementById('clear-form-btn').addEventListener('click', () => selectStudentForManager(null));
+}
+
+async function onStudentFormSubmit(e) {
+    e.preventDefault();
+    const form = e.target;
+    const studentData = { grade: form.elements.grade.value, name: form.elements.name.value, class: form.elements.class.value, number: form.elements.number.value, mbti: form.elements.mbti.value, personality: form.elements.personality.value };
+    if (currentStudentId) {
+        studentData.id = currentStudentId;
+        await studentStore.update(studentData);
+    } else {
+        await studentStore.add(studentData);
+    }
+    await renderAllStudentLists();
+    selectStudentForManager(null);
+}
+
+async function onDeleteStudent() {
+    if (currentStudentId && confirm('정말로 이 학생의 정보를 삭제하시겠습니까? 모든 상담 기록과 결과도 함께 삭제됩니다.')) {
+        const id = currentStudentId;
+        await studentStore.delete(id);
+        const records = await recordStore.getByIndex('studentId', id);
+        for(const r of records) { await recordStore.delete(r.id); }
+        const results = await resultStore.getByIndex('studentId', id);
+        for(const r of results) { await resultStore.delete(r.id); }
+        await renderAllStudentLists();
+        selectStudentForManager(null);
+    }
+}
+
+async function selectStudentForManager(studentId) {
+    const form = document.getElementById('student-form');
+    const title = document.getElementById('student-form-title');
+    const deleteBtn = document.getElementById('delete-student-btn');
+    const clearBtn = document.getElementById('clear-form-btn');
+    currentStudentId = studentId;
+    if (!studentId) {
+        form.reset();
+        title.textContent = '학생 정보 등록';
+        deleteBtn.classList.add('hidden');
+        clearBtn.classList.add('hidden');
+    } else {
+        const student = await studentStore.get(studentId);
+        if (!student) return;
+        form.elements.grade.value = student.grade || '';
+        form.elements.name.value = student.name || '';
+        form.elements.class.value = student.class || '';
+        form.elements.number.value = student.number || '';
+        form.elements.mbti.value = student.mbti || '';
+        form.elements.personality.value = student.personality || '';
+        title.textContent = '학생 정보 수정';
+        deleteBtn.classList.remove('hidden');
+        clearBtn.classList.remove('hidden');
+    }
+}
+
+// --- COUNSELING LOG TAB ---
+function setupCounselingLogTab() {
+    document.getElementById('counseling-log').innerHTML = `
+        <div class="two-column-layout">
+            <div class="card"><h2>학생 목록</h2><div id="student-list-counseling"></div></div>
+            <div class="card">
+                <div id="counseling-placeholder"><p>왼쪽 목록에서 학생을 선택하세요.</p></div>
+                <div id="counseling-detail-panel" class="hidden">
+                    <h2 id="log-student-name"></h2>
+                    <div class="two-column-layout">
+                        <div class="card"><h3>새 녹음</h3><button id="start-rec-btn">녹음 시작</button><button id="stop-rec-btn" class="hidden">녹음 중지</button></div>
+                        <div class="card"><h3>이전 녹음 목록</h3><div id="recording-list"></div></div>
+                    </div>
+                </div>
+            </div>
+        </div>`;
+    document.getElementById('start-rec-btn').addEventListener('click', startRecording);
+    document.getElementById('stop-rec-btn').addEventListener('click', stopRecording);
+}
+
+async function selectStudentForCounseling(studentId) {
+    currentStudentId = studentId;
+    const student = await studentStore.get(studentId);
+    if (!student) return;
+    document.getElementById('counseling-placeholder').style.display = 'none';
+    document.getElementById('counseling-detail-panel').classList.remove('hidden');
+    document.getElementById('log-student-name').textContent = `${student.name} 학생 상담일지`;
+    await renderRecordingList();
+}
+
+let mediaRecorder, audioChunks = [];
+async function startRecording() {
+    if (!currentStudentId) { alert('먼저 학생을 선택해주세요.'); return; }
+    const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+    mediaRecorder = new MediaRecorder(stream);
+    mediaRecorder.start();
+    audioChunks = [];
+    document.getElementById('start-rec-btn').classList.add('hidden');
+    document.getElementById('stop-rec-btn').classList.remove('hidden');
+    mediaRecorder.ondataavailable = e => audioChunks.push(e.data);
+}
+
+function stopRecording() {
+    mediaRecorder.stop();
+    mediaRecorder.stream.getTracks().forEach(t => t.stop());
+    document.getElementById('stop-rec-btn').classList.add('hidden');
+    document.getElementById('start-rec-btn').classList.remove('hidden');
+    mediaRecorder.onstop = async () => {
+        const title = prompt("녹음의 제목을 입력하세요:", new Date().toLocaleDateString() + " 상담");
+        if (title) {
+            const audioBlob = new Blob(audioChunks, { type: 'audio/wav' });
+            await recordStore.add({ studentId: currentStudentId, createdAt: new Date(), title: title, audio: audioBlob });
+            await renderRecordingList();
+        }
+        audioChunks = [];
+    };
+}
+
+async function renderRecordingList() {
+    const listDiv = document.getElementById('recording-list');
+    if (!listDiv) return;
+    const recordings = (await recordStore.getByIndex('studentId', currentStudentId)).sort((a,b) => b.createdAt - a.createdAt);
+    listDiv.innerHTML = recordings.length ? '' : '<p>저장된 녹음이 없습니다.</p>';
+    recordings.forEach(rec => {
+        const div = document.createElement('div');
+        div.className = 'result-item';
+        const titleContainer = document.createElement('p');
+        const titleText = document.createElement('strong');
+        titleText.textContent = rec.title;
+        titleContainer.appendChild(titleText);
+        titleContainer.addEventListener('click', () => {
+            const input = document.createElement('input');
+            input.type = 'text';
+            input.value = titleText.textContent;
+            titleContainer.replaceWith(input);
+            input.focus();
+            const saveTitle = async () => {
+                const newTitle = input.value.trim();
+                if (newTitle && newTitle !== rec.title) {
+                    rec.title = newTitle;
+                    await recordStore.update(rec);
+                }
+                await renderRecordingList();
+            };
+            input.addEventListener('blur', saveTitle);
+            input.addEventListener('keypress', e => { if (e.key === 'Enter') input.blur(); });
+        });
+        const audioContainer = document.createElement('div');
+        audioContainer.innerHTML = `<p><small>녹음 일시: ${rec.createdAt.toLocaleString()}</small></p><audio controls src="${URL.createObjectURL(rec.audio)}"></audio>`;
+        const deleteButton = document.createElement('button');
+        deleteButton.className = 'delete-btn';
+        deleteButton.textContent = '삭제';
+        deleteButton.style.marginTop = '10px';
+        deleteButton.onclick = async () => {
+            if (confirm('이 녹음을 삭제하시겠습니까?')) {
+                await recordStore.delete(rec.id);
+                await renderRecordingList();
+            }
+        };
+        div.appendChild(titleContainer);
+        div.appendChild(audioContainer);
+        div.appendChild(deleteButton);
+        listDiv.appendChild(div);
+    });
+}
+
+// --- COUNSELING RESULT TAB ---
+function setupCounselingResultTab() {
+    document.getElementById('counseling-result').innerHTML = `
+    <div class="two-column-layout">
+        <div class="card"><h2>학생 목록</h2><div id="student-list-result"></div></div>
+        <div class="card">
+            <div id="result-placeholder"><p>왼쪽 목록에서 학생을 선택하세요.</p></div>
+            <div id="result-detail-panel" class="hidden">
+                <h2 id="result-student-name"></h2>
+                <div class="card"><h3>새 상담결과 추가</h3>
+                    <form id="add-result-form">
+                        <label>교사의 지도</label><textarea name="guidance" rows="4"></textarea>
+                        <button type="button" id="ai-feedback-btn" style="background-color: #17a2b8;">AI 피드백 (채팅으로 요청)</button>
+                        <label style="margin-top: 15px;">학생의 다짐</label><textarea name="pledge" rows="3"></textarea>
+                        <label style="margin-top: 15px;">반성문 (사진)</label><input type="file" name="reflection" accept="image/*">
+                        <button type="submit" style="margin-top: 15px;">상담결과 저장</button>
+                    </form>
+                </div>
+                <div class="card"><h3>상담결과 목록</h3><div id="result-list"></div></div>
+            </div>
+        </div>
+    </div>`;
+    document.getElementById('add-result-form').addEventListener('submit', onResultFormSubmit);
+    document.getElementById('ai-feedback-btn').addEventListener('click', async () => {
+        const guidanceText = document.querySelector('#add-result-form textarea[name="guidance"]').value;
+        if (!guidanceText.trim()) {
+            alert("'교사의 지도' 내용이 비어있습니다. 먼저 내용을 입력해주세요.");
+            return;
+        }
+        const windowFeatures = 'width=600,height=700,scrollbars=yes,resizable=yes';
+        try {
+            await navigator.clipboard.writeText(guidanceText);
+            alert("'교사의 지도' 내용이 클립보드에 복사되었습니다. ChatGPT 팝업 창에서 붙여넣기하여 질문하세요.");
+            window.open('https://chat.openai.com', 'chatgpt_popup', windowFeatures);
+        } catch (err) {
+            console.error('Clipboard copy failed: ', err);
+            alert("클립보드 복사에 실패했습니다. 직접 내용을 복사한 후 ChatGPT를 열어주세요.");
+            window.open('https://chat.openai.com', 'chatgpt_popup', windowFeatures);
+        }
+    });
+}
+
+async function onResultFormSubmit(e) {
+    e.preventDefault();
+    const form = e.target;
+    const file = form.elements.reflection.files[0];
+    let reflectionImage = null;
+    if (file) {
+        reflectionImage = await new Promise(resolve => {
+            const reader = new FileReader();
+            reader.onload = e => resolve(e.target.result);
+            reader.readAsDataURL(file);
+        });
+    }
+    await resultStore.add({ studentId: currentStudentId, createdAt: new Date(), guidance: form.elements.guidance.value, pledge: form.elements.pledge.value, reflection: reflectionImage });
+    form.reset();
+    await renderResultList();
+}
+
+async function selectStudentForResult(studentId) {
+    currentStudentId = studentId;
+    const student = await studentStore.get(studentId);
+    if (!student) return;
+    document.getElementById('result-placeholder').style.display = 'none';
+    document.getElementById('result-detail-panel').classList.remove('hidden');
+    document.getElementById('result-student-name').textContent = `${student.name} 학생 상담결과`;
+    await renderResultList();
+}
+
+async function renderResultList() {
+    const listDiv = document.getElementById('result-list');
+    if(!listDiv) return;
+    const results = (await resultStore.getByIndex('studentId', currentStudentId)).sort((a,b) => b.createdAt - a.createdAt);
+    listDiv.innerHTML = results.length ? '' : '<p>저장된 상담결과가 없습니다.</p>';
+    results.forEach(res => {
+        const div = document.createElement('div');
+        div.className = 'result-item';
+        let content = `<p><strong>기록 일시:</strong> ${res.createdAt.toLocaleString()}</p>`;
+        if(res.guidance) content += `<h4>교사의 지도</h4><p>${res.guidance}</p>`;
+        if(res.pledge) content += `<h4>학생의 다짐</h4><p>${res.pledge}</p>`;
+        if(res.reflection) content += `<h4>반성문</h4><img src="${res.reflection}" alt="반성문 사진">`;
+        div.innerHTML = content + '<button class="delete-btn">삭제</button>';
+        div.querySelector('.delete-btn').onclick = async () => {
+            if (confirm('이 상담결과를 삭제하시겠습니까?')) {
+                await resultStore.delete(res.id);
+                await renderResultList();
+            }
+        };
+        listDiv.appendChild(div);
+    });
+}
+
+// --- APP INITIALIZATION ---
+window.onload = async () => {
+    await initDB();
+    document.getElementById('start-btn').addEventListener('click', async () => {
+        document.getElementById('splash-screen').style.display = 'none';
+        document.getElementById('app-container').style.display = 'block';
+        setupStudentManagerTab();
+        setupCounselingLogTab();
+        setupCounselingResultTab();
+        await renderAllStudentLists();
+        openTab({currentTarget: document.querySelector('.tab-button')}, 'student-manager');
+    });
+};
+</script>
+</body>
+</html>
